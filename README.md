@@ -8,28 +8,29 @@ widgets: checkbox, slider, combo / multi-combo, button, label, hotkey (with mode
 colour picker, text box and list box. Text is real Verdana, rendered the way the
 original menu renders it.
 
-## Build
+## Loading straight from GitHub
 
-The fonts are baked from your own Windows fonts at build time (Verdana and Small Fonts
-are not redistributed), so you build the library once:
-
-```powershell
-powershell -ExecutionPolicy Bypass -File build.ps1
-```
-
-This writes `skeet_lib.lua` and `skeet_fonts.lua` (and copies both to `C:\matcha\workspace\`
-when that folder exists).
-
-### Loading straight from GitHub
-
-Scripts can always pull the latest source and plug in the locally baked fonts:
+The source keeps a `__FONTS__` placeholder; the baked glyphs live in
+`fonts/skeet_fonts.lua`. Pull both and splice them, nothing to build:
 
 ```lua
-local src = httpget("https://raw.githubusercontent.com/panikew/skeet_lib/main/src/skeet_lib.lua")
-local fonts = readfile("skeet_fonts.lua"):gsub("^%s*return%s+", "")
+local base = "https://raw.githubusercontent.com/panikew/skeet_lib/main/"
+local src = httpget(base .. "src/skeet_lib.lua")
+local fonts = httpget(base .. "fonts/skeet_fonts.lua"):gsub("^%s*return%s+", "")
 local at = src:find("__FONTS__", 1, true)
 loadstring(src:sub(1, at - 1) .. fonts .. src:sub(at + 9))()
 local Lib = _G.SkeetLib
+```
+
+## Build (optional)
+
+`build.ps1` re-bakes the glyphs from the Windows fonts (Verdana, Small Fonts, Calibri)
+and writes a single-file `skeet_lib.lua` plus `skeet_fonts.lua`, copying both to
+`C:\matcha\workspace\` when that folder exists. Only needed to change the fonts or to
+run fully offline:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File build.ps1
 ```
 
 ## Use
