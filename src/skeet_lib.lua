@@ -589,6 +589,74 @@ local function pollInput()
     I.m2p, I.m2r, I.m2 = d2 and not I.m2, (not d2) and I.m2, d2
 end
 
+-- Matcha exposes no wheel input, but Roblox zooms the camera on every wheel
+-- step (x0.79 per step). While a scroll box is hovered the zoom change is read
+-- as wheel steps, and once the wheel stops the same number of steps is sent
+-- back with mousescroll so the camera ends where it was. Can't read anything
+-- in first person or with the zoom already at its limit.
+local WHEEL_STEP = 0.231 -- |ln| of one zoom step
+local WH = { prev = nil, acc = 0, counted = 0, quiet = 0, mute = 0, head = nil, headAt = -1 }
+
+local function camZoom()
+    local cam = workspace.CurrentCamera
+    if not cam then return nil end
+    local t = now()
+    if t - WH.headAt > 0.5 then
+        WH.headAt = t
+        local lp = Players.LocalPlayer
+        local ch = lp and lp.Character
+        WH.head = ch and (ch:FindFirstChild("Head") or ch:FindFirstChild("HumanoidRootPart"))
+    end
+    local h = WH.head
+    if not h then return nil end
+    local ok, d = pcall(function() return (cam.Position - h.Position).Magnitude end)
+    return ok and d or nil
+end
+
+local function wheelRestore()
+    local steps = floor(WH.counted / WHEEL_STEP + 0.5)
+    WH.acc, WH.counted, WH.quiet = 0, 0, 0
+    if steps ~= 0 and mousescroll then
+        pcall(mousescroll, steps)
+        WH.mute = 0.45 -- the camera tweens back; that isn't the user scrolling
+    end
+end
+
+-- wheel steps since last frame, + = wheel up. Call only while a scroll box is
+-- hovered; call wheelLeave() otherwise.
+local function wheelSteps(dt)
+    local d = camZoom()
+    if not d or d < 1.5 then WH.prev = nil return 0 end
+    local prev = WH.prev
+    WH.prev = d
+    if WH.mute > 0 then WH.mute = WH.mute - dt return 0 end
+    if not prev then return 0 end
+    local r = math.log(d / prev)
+    if abs(r) > 0.7 then WH.acc, WH.counted = 0, 0 return 0 end -- respawn or teleport
+    if abs(r) < 0.002 then
+        WH.quiet = WH.quiet + dt
+        if WH.quiet > 0.15 and WH.counted ~= 0 then wheelRestore() end
+        return 0
+    end
+    WH.quiet = 0
+    WH.acc = WH.acc + r
+    local n = 0
+    while WH.acc - WH.counted <= -WHEEL_STEP * 0.5 do -- zoomed in = wheel up
+        WH.counted = WH.counted - WHEEL_STEP
+        n = n + 1
+    end
+    while WH.acc - WH.counted >= WHEEL_STEP * 0.5 do
+        WH.counted = WH.counted + WHEEL_STEP
+        n = n - 1
+    end
+    return n
+end
+
+local function wheelLeave()
+    if WH.counted ~= 0 then wheelRestore() end
+    WH.prev, WH.acc, WH.counted, WH.quiet = nil, 0, 0, 0
+end
+
 local function keyDown(vk)
     if not I.active then return false end
     if vk == 1 then return I.m1 end
@@ -2682,6 +2750,29 @@ local lastStep = now()
 
 function Library:SetSmooth(v) self.Smooth = v and true or false end
 
+local WHEEL_PX = 30
+Library.WheelScroll = true
+
+-- the scrollable group under the cursor, if nothing else holds the mouse
+local function scrollTarget()
+    if UI.popup or UI.grab or not I.active then return nil end
+    for _, win in ipairs(Library.Windows) do
+        if win.open and not win.fade and not win.status then
+            local tab = win:currentTab()
+            if tab then
+                local mx, my = I.mx - win.x, I.my - win.y
+                for _, g in ipairs(tab.groups) do
+                    if g.visible and g.scrollable and g.status == 0
+                        and mx >= g.x and mx <= g.x + g.w and my >= g.y and my <= g.y + g.h then
+                        return g
+                    end
+                end
+            end
+        end
+    end
+    return nil
+end
+
 local function step()
     local t = now()
     local dt = clamp(t - lastStep, 0, 0.1)
@@ -2748,6 +2839,16 @@ local function step()
         end
     end
     Draw.alpha = 1
+    local hover = Library.WheelScroll and scrollTarget()
+    if hover then
+        local n = wheelSteps(dt)
+        if n ~= 0 then
+            hover:scrollBy(-n * WHEEL_PX)
+            hover:resetItems()
+        end
+    else
+        wheelLeave()
+    end
     drawNotes()
     drawEnd()
 end
