@@ -71,6 +71,7 @@ Lib:Init()
 | `win:GetLayout()` `win:SetLayout(t)` `win:ResetLayout()` | save and restore window and groups |
 | `Lib:Notify(text, seconds)` | console-style log in the top left |
 | `Lib:AddOverlay(function(P) ... end)` | draw your own panels in the menu style (`P.frame`, `P.group`, `P.text`, `P.rect` ...) |
+| `P.indicator(text, color, alpha)` | skeet's bottom-left feature indicators (big Calibri on a black fade); first call = lowest row, call every frame from an overlay |
 | `Lib:SetAccent(c)` `Lib:SetLayoutLocked(b)` `Lib:Unload()` | |
 | `Lib:SetSmooth(b)` | eased window drag / resize and groupbox moves (on by default) |
 

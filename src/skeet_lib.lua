@@ -134,6 +134,8 @@ for style, set in pairs(FONTS) do
     end
     Font[style] = { h = set.h, g = glyphs }
 end
+-- fonts baked before the indicator font existed: fall back to bold Verdana
+Font.indicator = Font.indicator or Font.bold
 
 local function glyph(f, code)
     local g = f.g[code] or f.g[63]
@@ -2601,6 +2603,39 @@ function Painter.group(x, y, w, h, title, ox, oy, edge)
     end
 end
 
+-- skeet's feature indicators (esp/indicators.cpp): big Calibri text on a black
+-- horizontal fade (clear -> 0x33 -> clear), stacked upward from 350px above the
+-- bottom of the screen; each row is text height + 2*2 tall with 8px between rows
+local IND_START, IND_PAD, IND_SPACE, IND_EDGE, IND_GAP = 350, 2, 4, 25, 8
+local indCursor = IND_START
+
+local function indicatorFade(w, h)
+    return function()
+        local half = floor(w / 2)
+        return pngFrom(w, h, function(x)
+            local t
+            if x < half then t = (x + 0.5) / half else t = 1 - (x - half + 0.5) / (w - half) end
+            return 0, 0, 0, 0x33 * t
+        end), 0, 0, w, h
+    end
+end
+
+-- call from an overlay, once per indicator per frame; the first call is the lowest row
+function Painter.indicator(s, c, a)
+    s = tostring(s or "")
+    if s == "" then return end
+    local th = Font.indicator.h
+    local tw = textWidth(s, "indicator")
+    local rowH = th + IND_PAD * 2
+    local vp = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize
+    local y = floor((vp and vp.Y or 1080) - indCursor)
+    local tx = IND_EDGE + IND_SPACE
+    local w = tx + tw + IND_SPACE + IND_EDGE
+    image("ind\0" .. w .. "\0" .. rowH, indicatorFade(w, rowH), 0, y)
+    text(tx, y + floor((rowH - th) / 2), s, "indicator", c == nil and TEXT or toColor(c), a or 200)
+    indCursor = indCursor + rowH + IND_GAP
+end
+
 Library.overlays = {}
 
 function Library:AddOverlay(fn)
@@ -2642,6 +2677,7 @@ local function step()
 
     drawBegin()
     Draw.alpha = 1
+    indCursor = IND_START
     for _, ov in ipairs(Library.overlays) do
         local ok, err = pcall(ov.fn, Painter)
         if not ok and not ov.warned then

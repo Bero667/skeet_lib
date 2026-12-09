@@ -1,7 +1,8 @@
 param([Parameter(Mandatory = $true)][string]$Out)
 # Bakes the menu fonts from this machine's Windows fonts with GDI, the same way the
 # original menu renders them: Verdana at a 9px em (ClearType natural, coverage turned
-# into alpha), Verdana bold, and Small Fonts 7 (no AA) for hotkey tags.
+# into alpha), Verdana bold, Small Fonts 7 (no AA) for hotkey tags, and Calibri 24
+# bold for the feature indicators.
 # Output is a Lua table; nothing from the font files is stored in the repo.
 
 $ErrorActionPreference = 'Stop'
@@ -102,13 +103,16 @@ $sets = [ordered]@{
     regular = [GlyphBaker]::Bake('Verdana', 9, 400, 6)
     bold    = [GlyphBaker]::Bake('Verdana', 9, 700, 6)
     small   = [GlyphBaker]::Bake('Small Fonts', 7, 400, 3)
+    # feature indicators (bottom left): Calibri 24 bold, ClearType natural
+    indicator = [GlyphBaker]::Bake('Calibri', 24, 700, 6)
 }
 $lines = New-Object System.Collections.Generic.List[string]
 $lines.Add('return {')
 foreach ($k in $sets.Keys) {
     $parts = $sets[$k].Split('|', 3)
     if ($k -eq 'small' -and $parts[1] -ne 'Small Fonts') { Write-Warning "Small Fonts not installed, got '$($parts[1])'" }
-    if ($k -ne 'small' -and $parts[1] -ne 'Verdana') { throw "Verdana is not installed (got '$($parts[1])')" }
+    elseif ($k -eq 'indicator' -and $parts[1] -ne 'Calibri') { Write-Warning "Calibri not installed, got '$($parts[1])'" }
+    elseif ($k -ne 'small' -and $k -ne 'indicator' -and $parts[1] -ne 'Verdana') { throw "Verdana is not installed (got '$($parts[1])')" }
     $lines.Add("  $k = { h = $($parts[0]), data = `"$($parts[2])`" },")
 }
 $lines.Add('}')
