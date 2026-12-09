@@ -358,7 +358,8 @@ local function gradV(x, y, w, h, ct, cb, at, ab)
 end
 
 -- generated image; build() returns png, ox, oy, w, h (offset/size relative to x, y)
-local function image(key, build, x, y, a)
+-- sw, sh stretch the image instead of drawing it at its own size
+local function image(key, build, x, y, a, sw, sh)
     local data = Draw.data[key]
     local meta = Draw.meta[key]
     if not data then
@@ -371,7 +372,7 @@ local function image(key, build, x, y, a)
         Draw.dataCount = Draw.dataCount + 1
     end
     x, y = x + meta[1], y + meta[2]
-    local w, h = meta[3], meta[4]
+    local w, h = sw or meta[3], sh or meta[4]
     local cl = Draw.clip
     if cl and (x < cl[1] or y < cl[2] or x + w > cl[3] or y + h > cl[4]) then return end
     local op = (a or 255) / 255 * Draw.alpha
@@ -454,6 +455,28 @@ local function bgImage(w, h, phx, phy)
         local rows = {}
         for y = 0, h - 1 do rows[y + 1] = rowsPat[(y + phy) % 4] end
         return pngEncode(w, h, 0, concat(rows)), 0, 0, w, h
+    end
+end
+
+-- the background is laid out in 64px tiles: one PNG serves every full tile and a
+-- resize only builds the thin edge tiles, instead of re-encoding the whole fill.
+-- 64 is a multiple of the 4px pattern, so every tile keeps the same phase
+local BG_TILE = 64
+local tileBuilders = {}
+
+local function bgTiles(x, y, w, h, phx, phy)
+    for oy = 0, h - 1, BG_TILE do
+        local th = min(BG_TILE, h - oy)
+        for ox = 0, w - 1, BG_TILE do
+            local tw = min(BG_TILE, w - ox)
+            local key = "bg\0" .. tw .. "\0" .. th .. "\0" .. phx .. "\0" .. phy
+            local build = tileBuilders[key]
+            if not build then
+                build = bgImage(tw, th, phx, phy)
+                tileBuilders[key] = build
+            end
+            image(key, build, x + ox, y + oy)
+        end
     end
 end
 
@@ -1700,6 +1723,30 @@ local GRID = 24
 local PAD_X, PAD_Y = 20, 10
 local GRIP = 15
 
+-- smoothing rates (per second) for the window and for groupboxes settling in the grid
+local WIN_SPEED, GROUP_SPEED = 32, 18
+Library.Smooth = true
+
+local function ease(f, g, k)
+    local d = g - f
+    if d < 0.5 and d > -0.5 then return g end
+    return f + d * k
+end
+
+-- pixel size of one grid block, the step a group moves or resizes by
+local function blockSize(win)
+    return (win.w - 0x69) / GRID, (win.h - 0x23) / GRID
+end
+
+local function overlaps(self, x, w, y, h)
+    for _, o in ipairs(self.tab.groups) do
+        local og = o.grid
+        if o ~= self and o.visible and x < og[1] + og[2] and og[1] < x + w and y < og[3] + og[4] and og[3] < y + h then
+            return o
+        end
+    end
+end
+
 function Group:layout()
     local cur, row = PAD_X, PAD_X
     local w = self.w
@@ -1787,54 +1834,92 @@ function Group:mouse(ev, px, py, win)
     end
     local locked = Library.LayoutLocked or not self.movable
     if ev == "down" and px >= self.x and px <= self.x + self.w and py >= self.y and py <= self.y + self.h then
-        self.ax, self.ay = px, py
         if not locked then
-            if self.w - GRIP < lx and self.h - GRIP < ly0 and not self.scrollable then self.status = 2 UI.grab = self return true end
-            if ly0 < GRIP then self.status = 1 UI.grab = self return true end
+            local st = 0
+            if self.w - GRIP < lx and self.h - GRIP < ly0 and not self.scrollable then st = 2
+            elseif ly0 < GRIP then st = 1 end
+            if st ~= 0 then
+                -- the box follows the cursor freely; the grid slot under it is
+                -- picked by rounding, and the box eases into it on release
+                self.status = st
+                UI.grab = self
+                self.ax, self.ay = px, py
+                self.mx0, self.my0, self.mdx, self.mdy = px, py, 0, 0
+                self.sx0, self.sy0, self.sw0, self.sh0 = self.fx, self.fy, self.fw, self.fh
+                local g = self.grid
+                self.start = { g[1], g[2], g[3], g[4] }
+                return true
+            end
         end
     elseif ev == "move" and not locked and self.status ~= 0 then
-        local tx, ty = floor((win.w - 0x69) / GRID), floor((win.h - 0x23) / GRID)
+        self.mdx, self.mdy = px - self.mx0, py - self.my0
+        local bw, bh = blockSize(win)
         local dx, dy = px - self.ax, py - self.ay
-        local g = self.grid
-        local nbx, nby, nbw, nbh = g[1], g[3], g[2], g[4]
+        local ox, oy = floor(dx / bw + 0.5), floor(dy / bh + 0.5)
+        local g, s = self.grid, self.start
         if self.status == 1 then
-            if abs(dx) >= tx then nbx = clamp(g[1] + (dx < 1 and -1 or 1), 0, GRID - g[2]) end
-            if abs(dy) >= ty then nby = clamp(g[3] + (dy < 1 and -1 or 1), 0, GRID - g[4]) end
+            local nbx, nby = clamp(s[1] + ox, 0, GRID - g[2]), clamp(s[3] + oy, 0, GRID - g[4])
+            if nbx ~= g[1] or nby ~= g[3] then
+                local hit = overlaps(self, nbx, g[2], nby, g[4])
+                if hit then
+                    -- swap only once the cursor is well into the other box, so
+                    -- the pair does not flip back and forth around the seam
+                    if abs(dx) >= bw * 0.75 or abs(dy) >= bh * 0.75 then
+                        self.grid, hit.grid = hit.grid, g
+                        local ng = self.grid
+                        self.start = { ng[1], ng[2], ng[3], ng[4] }
+                        self.ax, self.ay = px, py
+                        self.tab:place(true)
+                    end
+                else
+                    self.grid = { nbx, g[2], nby, g[4] }
+                    self.tab:place(true)
+                end
+            end
         else
-            if abs(dx) >= tx then nbw = clamp(g[2] + (dx < 1 and -1 or 1), 1, GRID - g[1]) end
-            if abs(dy) >= ty then nbh = clamp(g[4] + (dy < 1 and -1 or 1), 1, GRID - g[3]) end
-        end
-        if nbx ~= g[1] or nby ~= g[3] or nbw ~= g[2] or nbh ~= g[4] then
-            local hit
-            if self.status == 1 then
-                for _, o in ipairs(self.tab.groups) do
-                    local og = o.grid
-                    if o ~= self and o.visible and nbx < og[1] + og[2] and og[1] < nbx + g[2] and nby < og[3] + og[4] and og[3] < nby + g[4] then
-                        hit = o
-                        break
-                    end
-                end
-            else
-                -- growing into a neighbour is refused instead of overlapping it
-                for _, o in ipairs(self.tab.groups) do
-                    local og = o.grid
-                    if o ~= self and o.visible and g[1] < og[1] + og[2] and og[1] < g[1] + nbw and g[3] < og[3] + og[4] and og[3] < g[3] + nbh then
-                        nbw, nbh = g[2], g[4]
-                        break
-                    end
+            local nbw, nbh = clamp(s[2] + ox, 1, GRID - g[1]), clamp(s[4] + oy, 1, GRID - g[3])
+            if nbw ~= g[2] or nbh ~= g[4] then
+                -- growing into a neighbour is refused per axis instead of overlapping it
+                if overlaps(self, g[1], nbw, g[3], g[4]) then nbw = g[2] end
+                if overlaps(self, g[1], nbw, g[3], nbh) then nbh = g[4] end
+                if nbw ~= g[2] or nbh ~= g[4] then
+                    self.grid = { g[1], nbw, g[3], nbh }
+                    self.tab:place(true)
                 end
             end
-            if hit then
-                self.grid, hit.grid = hit.grid, self.grid
-            else
-                self.grid = { nbx, nbw, nby, nbh }
-            end
-            self.ax, self.ay = px, py
-            self.tab:place()
         end
         return true
     end
     return false
+end
+
+-- moves the drawn rect toward its grid slot (or under the cursor while held)
+function Group:animate(k, win)
+    local fx, fy, fw, fh = self.fx, self.fy, self.fw, self.fh
+    if self.status == 1 then
+        fw, fh = ease(fw, self.tw, k), ease(fh, self.th, k)
+        local x0, y0 = 75 + 10 + 7 + PAD_Y, 10 + 10 + PAD_Y
+        local x1, y1 = win.w - (7 + 10) - PAD_Y, win.h - (6 + 10) - PAD_Y
+        fx = clamp(self.sx0 + self.mdx, x0, max(x0, x1 - fw))
+        fy = clamp(self.sy0 + self.mdy, y0, max(y0, y1 - fh))
+    elseif self.status == 2 then
+        -- the edge tracks the cursor but stays within 3/4 of a block of the
+        -- slot, so a refused grow stretches a little and springs back
+        local bw, bh = blockSize(win)
+        fx, fy = ease(fx, self.tx, k), ease(fy, self.ty, k)
+        fw = clamp(self.sw0 + self.mdx, max(self.tw - bw * 0.75, 20), self.tw + bw * 0.75)
+        fh = self.autoH and ease(fh, self.th, k) or clamp(self.sh0 + self.mdy, max(self.th - bh * 0.75, 20), self.th + bh * 0.75)
+    else
+        fx, fy = ease(fx, self.tx, k), ease(fy, self.ty, k)
+        fw, fh = ease(fw, self.tw, k), ease(fh, self.th, k)
+    end
+    self.fx, self.fy, self.fw, self.fh = fx, fy, fw, fh
+    self.x, self.y = floor(fx + 0.5), floor(fy + 0.5)
+    local w, h = floor(fw + 0.5), floor(fh + 0.5)
+    if w ~= self.w or h ~= self.h then
+        self.w, self.h = w, h
+        self:layout()
+    end
 end
 
 function Group:render(wx, wy)
@@ -2043,7 +2128,7 @@ end
 
 function Group:SetVisible(v)
     self.visible = v and true or false
-    self.tab:place()
+    self.tab:place(true)
 end
 
 ---------------------------------------------------------------- tab
@@ -2051,7 +2136,8 @@ end
 local Tab = {}
 Tab.__index = Tab
 
-function Tab:place()
+-- works out each group's slot; anim = ease toward it instead of jumping there
+function Tab:place(anim)
     local win = self.win
     local x0, x1 = 75 + 10 + 7, win.w - (7 + 10)
     local y0, y1 = 10 + 10, win.h - (6 + 10)
@@ -2072,10 +2158,15 @@ function Tab:place()
                 ch = floor(g[4] / GRID * (y1 - top))
                 ny = floor(g[3] * ((y1 - top) / GRID) + top)
             end
-            c.x, c.y, c.w, c.h = nx + p, ny + p, cw - 2 * p, ch - 2 * p
-            if g[1] + g[2] > 23 and c.x + c.w ~= x1 - p then c.w = (x1 - p) - c.x end
-            if not c.autoH and g[3] + g[4] > 23 and c.y + c.h ~= y1 - p then c.h = (y1 - p) - c.y end
-            c:layout()
+            local tx, ty, tw, th = nx + p, ny + p, cw - 2 * p, ch - 2 * p
+            if g[1] + g[2] > 23 then tw = (x1 - p) - tx end
+            if not c.autoH and g[3] + g[4] > 23 then th = (y1 - p) - ty end
+            c.tx, c.ty, c.tw, c.th = tx, ty, tw, th
+            if not anim or not c.fx then
+                c.fx, c.fy, c.fw, c.fh = tx, ty, tw, th
+                c.x, c.y, c.w, c.h = tx, ty, tw, th
+                c:layout()
+            end
         end
     end
 end
@@ -2121,6 +2212,31 @@ function Window:currentTab() return self.tabs[self.current] end
 
 function Window:relayout()
     for _, t in ipairs(self.tabs) do t:place() end
+end
+
+-- jump straight to the goal rect (layout restore, creation)
+function Window:snap()
+    self.gx, self.gy, self.gw, self.gh = self.x, self.y, self.w, self.h
+    self.fx, self.fy, self.fw, self.fh = self.x, self.y, self.w, self.h
+end
+
+function Window:animate(dt)
+    local k = Library.Smooth and 1 - math.exp(-dt * WIN_SPEED) or 1
+    self.fx, self.fy = ease(self.fx, self.gx, k), ease(self.fy, self.gy, k)
+    self.fw, self.fh = ease(self.fw, self.gw, k), ease(self.fh, self.gh, k)
+    self.x, self.y = floor(self.fx + 0.5), floor(self.fy + 0.5)
+    local w, h = floor(self.fw + 0.5), floor(self.fh + 0.5)
+    if w ~= self.w or h ~= self.h then
+        self.w, self.h = w, h
+        self:relayout()
+    end
+    local tab = self:currentTab()
+    if tab then
+        local gk = Library.Smooth and 1 - math.exp(-dt * GROUP_SPEED) or 1
+        for _, g in ipairs(tab.groups) do
+            if g.visible then g:animate(gk, self) end
+        end
+    end
 end
 
 function Window:layoutChanged()
@@ -2184,23 +2300,19 @@ end
 function Window:handle(ev)
     if ev == "move" then
         local used = self:forward("move")
+        -- drag and resize only move the goal; animate() brings the window there
         if self.status == "drag" then
+            local nx, ny = I.mx - self.ax, I.my - self.ay
             local vp = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize
-            local nx, ny = self.x - self.ax + I.mx, self.y - self.ay + I.my
             if vp then
-                nx = max(-floor(self.w / 3), min(nx, vp.X - floor(self.w / 3)))
-                ny = max(-floor(self.h / 3), min(ny, vp.Y - floor(self.h / 3)))
+                local qw, qh = floor(self.gw / 3), floor(self.gh / 3)
+                nx = max(-qw, min(nx, vp.X - qw))
+                ny = max(-qh, min(ny, vp.Y - qh))
             end
-            if nx ~= self.x or ny ~= self.y then
-                self.ax, self.ay = I.mx, I.my
-                self.x, self.y = nx, ny
-            end
-        elseif self.status == "resize" and (I.mx ~= self.ax or I.my ~= self.ay) then
-            local nw, nh = self.w + I.mx - self.ax, self.h + I.my - self.ay
-            local ow, oh = self.w, self.h
-            if nw >= self.minW then self.w = nw self.ax = I.mx end
-            if nh >= self.minH then self.h = nh self.ay = I.my end
-            if ow ~= self.w or oh ~= self.h then self:relayout() end
+            self.gx, self.gy = nx, ny
+        elseif self.status == "resize" then
+            self.gw = max(I.mx - self.ax, self.minW)
+            self.gh = max(I.my - self.ay, self.minH)
         end
         return used or self:inside(I.mx, I.my)
     end
@@ -2212,12 +2324,14 @@ function Window:handle(ev)
         end
         self:resetInput()
         setFocus(nil)
+        -- ax, ay = where the cursor holds the goal rect (offset or size)
         if self.w - GRIP < I.mx - self.x and self.h - GRIP < I.my - self.y then
             self.status = "resize"
+            self.ax, self.ay = I.mx - self.gw, I.my - self.gh
         else
             self.status = "drag"
+            self.ax, self.ay = I.mx - self.gx, I.my - self.gy
         end
-        self.ax, self.ay = I.mx, I.my
         return true
     end
     if ev == "up" then
@@ -2235,15 +2349,7 @@ function Window:renderFrame()
     rect(x + 2, y + 2, w - 4, h - 4, gray(0x28))
     outline(x + 5, y + 5, w - 10, h - 10, gray(0x3C))
     rect(x + 6, y + 6, w - 12, h - 12, gray(0x0C))
-    -- dithered background, rebuilt when the size settles
-    local bw, bh = w - 12, h - 16
-    if self.status ~= "resize" then
-        self.bgKey = "bg\0" .. bw .. "\0" .. bh
-        self.bgW, self.bgH = bw, bh
-    end
-    if self.bgKey and self.bgW == bw and self.bgH == bh then
-        image(self.bgKey, bgImage(bw, bh, 2, 2), x + 6, y + 10)
-    end
+    bgTiles(x + 6, y + 10, w - 12, h - 16, 2, 2)
     -- sidebar, notched around the active tab
     local sx, top, bot = x + 6, y + 10, y + h - 6
     local ay = y + TAB_Y0 + TAB_H * (self.current - 1)
@@ -2258,8 +2364,12 @@ function Window:renderFrame()
     rect(sx, ay + th + 2, tw - 2, bot - ay - th - 2, gray(0x0C))
     rect(sx + tw - 2, ay + th + 1, 1, bot - ay - th - 1, 0)
     rect(sx + tw - 1, ay + th, 1, bot - ay - th, gray(0x28))
+    -- while the size is moving the last exact bar is stretched; it is rebuilt
+    -- at the real width once the window settles
     local barW = w - 14
-    image("rb\0" .. barW, rainbowImage(barW), x + 7, y + 7)
+    if self.rbW ~= barW and self.status ~= "resize" and w == self.gw then self.rbW = barW end
+    local rw = self.rbW or barW
+    image("rb\0" .. rw, rainbowImage(rw), x + 7, y + 7, nil, barW, 3)
 end
 
 function Window:render()
@@ -2279,9 +2389,14 @@ function Window:render()
     end
     local tab = self:currentTab()
     if tab then
+        -- a box being dragged is painted last so it passes over the others
+        local held
         for _, g in ipairs(tab.groups) do
-            if g.visible then g:render(x, y) end
+            if g.visible then
+                if g.status == 1 then held = g else g:render(x, y) end
+            end
         end
+        if held then held:render(x, y) end
     end
     for _, f in ipairs(UI.overlays) do f() end
     UI.overlays = {}
@@ -2331,7 +2446,7 @@ function Window:GetLayout()
     for _, t in ipairs(self.tabs) do
         for _, g in ipairs(t.groups) do groups[#groups + 1] = concat(g.grid, ",") end
     end
-    return { x = self.x, y = self.y, w = self.w, h = self.h, groups = concat(groups, ";") }
+    return { x = self.gx, y = self.gy, w = self.gw, h = self.gh, groups = concat(groups, ";") }
 end
 
 function Window:SetLayout(l)
@@ -2353,14 +2468,15 @@ function Window:SetLayout(l)
             for i, g in ipairs(all) do g.grid = list[i] end
         end
     end
+    self:snap()
     self:relayout()
 end
 
 function Window:ResetLayout()
     for _, t in ipairs(self.tabs) do
         for _, g in ipairs(t.groups) do g.grid = { g.default[1], g.default[2], g.default[3], g.default[4] } g.scroll = 0 end
+        t:place(true)
     end
-    self:relayout()
     self:layoutChanged()
 end
 
@@ -2380,6 +2496,7 @@ function Library:Window(o)
     }, Window)
     w.x = o.Position and o.Position[1] or (vp and floor(vp.X / 2 - w.w / 2) or 100)
     w.y = o.Position and o.Position[2] or (vp and floor(vp.Y / 2 - w.h / 2) or 100)
+    w:snap()
     self.Windows[#self.Windows + 1] = w
     return w
 end
@@ -2444,8 +2561,7 @@ function Painter.height(style) return Font[style or "regular"].h end
 function Painter.background(x, y, w, h, ox, oy)
     x, y, w, h = floor(x), floor(y), floor(w), floor(h)
     if w <= 0 or h <= 0 then return end
-    local phx, phy = (x - (ox or x)) % 4, (y - (oy or y)) % 4
-    image("bg\0" .. w .. "\0" .. h .. "\0" .. phx .. "\0" .. phy, bgImage(w, h, phx, phy), x, y)
+    bgTiles(x, y, w, h, (x - (ox or x)) % 4, (y - (oy or y)) % 4)
 end
 function Painter.rainbow(x, y, w)
     w = floor(w)
@@ -2500,8 +2616,14 @@ function Library:SetAccent(c) self.Accent = type(c) == "number" and c or fromCol
 function Library:SetLayoutLocked(v) self.LayoutLocked = v and true or false end
 
 local keyWasDown = {}
+local lastStep = now()
+
+function Library:SetSmooth(v) self.Smooth = v and true or false end
 
 local function step()
+    local t = now()
+    local dt = clamp(t - lastStep, 0, 0.1)
+    lastStep = t
     pollInput()
     -- keyboard focus
     local f = UI.focused
@@ -2551,9 +2673,10 @@ local function step()
                 if I.m2p then win:handle("rdown") end
                 if I.m2r then win:handle("rup") end
             end
+            win:animate(dt)
             win:render()
         end
-        if win.layoutDirtyAt and now() - win.layoutDirtyAt > 0.4 and not win.status then
+        if win.layoutDirtyAt and now() - win.layoutDirtyAt > 0.4 and not win.status and win.w == win.gw and win.h == win.gh then
             win.layoutDirtyAt = nil
             if win.onLayout then
                 local ok, err = pcall(win.onLayout, win:GetLayout())

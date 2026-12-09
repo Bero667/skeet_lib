@@ -72,6 +72,7 @@ Lib:Init()
 | `Lib:Notify(text, seconds)` | console-style log in the top left |
 | `Lib:AddOverlay(function(P) ... end)` | draw your own panels in the menu style (`P.frame`, `P.group`, `P.text`, `P.rect` ...) |
 | `Lib:SetAccent(c)` `Lib:SetLayoutLocked(b)` `Lib:Unload()` | |
+| `Lib:SetSmooth(b)` | eased window drag / resize and groupbox moves (on by default) |
 
 Keys can be names (`"Insert"`, `"F1"`, `"RightShift"`, `"M"`) or virtual-key numbers.
 
