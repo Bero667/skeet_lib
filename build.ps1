@@ -17,3 +17,14 @@ if (-not $lib.Contains('__FONTS__')) { throw 'placeholder __FONTS__ missing in s
 $lib = $lib.Replace('__FONTS__', $data)
 [IO.File]::WriteAllText($Out, $lib, (New-Object System.Text.UTF8Encoding($false)))
 "wrote $Out ($((Get-Item $Out).Length) bytes)"
+
+# fonts on their own, for scripts that fetch src\skeet_lib.lua from GitHub at runtime
+$fontsOut = Join-Path (Split-Path $Out) 'skeet_fonts.lua'
+[IO.File]::WriteAllText($fontsOut, "return $data`n", (New-Object System.Text.UTF8Encoding($false)))
+"wrote $fontsOut"
+$ws = 'C:\matcha\workspace'
+if (Test-Path $ws) {
+    Copy-Item $fontsOut $ws -Force
+    Copy-Item $Out $ws -Force
+    "copied skeet_lib.lua and skeet_fonts.lua to $ws"
+}

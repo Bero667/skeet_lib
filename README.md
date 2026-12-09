@@ -17,7 +17,20 @@ are not redistributed), so you build the library once:
 powershell -ExecutionPolicy Bypass -File build.ps1
 ```
 
-This writes `skeet_lib.lua`. Copy it to `C:\matcha\workspace\`.
+This writes `skeet_lib.lua` and `skeet_fonts.lua` (and copies both to `C:\matcha\workspace\`
+when that folder exists).
+
+### Loading straight from GitHub
+
+Scripts can always pull the latest source and plug in the locally baked fonts:
+
+```lua
+local src = httpget("https://raw.githubusercontent.com/panikew/skeet_lib/main/src/skeet_lib.lua")
+local fonts = readfile("skeet_fonts.lua"):gsub("^%s*return%s+", "")
+local at = src:find("__FONTS__", 1, true)
+loadstring(src:sub(1, at - 1) .. fonts .. src:sub(at + 9))()
+local Lib = _G.SkeetLib
+```
 
 ## Use
 
