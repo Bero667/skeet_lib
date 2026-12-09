@@ -15,7 +15,7 @@
 
 local FONTS = __FONTS__
 
-local floor, max, min, abs = math.floor, math.max, math.min, math.abs
+local floor, ceil, max, min, abs = math.floor, math.ceil, math.max, math.min, math.abs
 local band, bor, bxor, rshift, lshift = bit32.band, bit32.bor, bit32.bxor, bit32.rshift, bit32.lshift
 local schar, sbyte, ssub, srep, concat = string.char, string.byte, string.sub, string.rep, table.concat
 
@@ -1732,6 +1732,8 @@ Group.__index = Group
 local GRID = 24
 local PAD_X, PAD_Y = 20, 10
 local GRIP = 15
+local SB_GRIP = 12
+local GROUP_MIN_W, GROUP_MIN_H = 90, 45
 
 -- smoothing rates (per second) for the window and for groupboxes settling in the grid
 local WIN_SPEED, GROUP_SPEED = 32, 18
@@ -1835,6 +1837,20 @@ function Group:mouse(ev, px, py, win)
         if was ~= 0 then win:layoutChanged() end
         if self.sbDrag then self.sbDrag = false return true end
     end
+    local locked = Library.LayoutLocked or not self.movable
+    -- a scrollable group keeps its grip left of the scrollbar, checked before the
+    -- items, otherwise shrinking it past its content would lock its size for good
+    if ev == "down" and self.scrollable and not locked
+        and lx >= self.w - 7 - SB_GRIP and lx < self.w - 7 and ly0 >= self.h - SB_GRIP and ly0 <= self.h then
+        self.status = 2
+        UI.grab = self
+        self.ax, self.ay = px, py
+        self.mx0, self.my0, self.mdx, self.mdy = px, py, 0, 0
+        self.sx0, self.sy0, self.sw0, self.sh0 = self.fx, self.fy, self.fw, self.fh
+        local g = self.grid
+        self.start = { g[1], g[2], g[3], g[4] }
+        return true
+    end
     if self.scrollable and self:scrollbarMouse(ev, lx, ly0) then
         if ev ~= "move" then self:resetItems() end
         return true
@@ -1842,7 +1858,6 @@ function Group:mouse(ev, px, py, win)
     for _, e in ipairs(self.items) do
         if e.enabled and e.visible and e ~= UI.popup and (not outside) and e:mouse(ev, lx, ly) then return true end
     end
-    local locked = Library.LayoutLocked or not self.movable
     if ev == "down" and px >= self.x and px <= self.x + self.w and py >= self.y and py <= self.y + self.h then
         if not locked then
             local st = 0
@@ -1887,7 +1902,10 @@ function Group:mouse(ev, px, py, win)
                 end
             end
         else
-            local nbw, nbh = clamp(s[2] + ox, 1, GRID - g[1]), clamp(s[4] + oy, 1, GRID - g[3])
+            -- a box never gets smaller than its title plus a row, so its grip stays reachable
+            local mbw = min(GRID - g[1], max(1, ceil((GROUP_MIN_W + PAD_Y * 2) / bw)))
+            local mbh = min(GRID - g[3], max(1, ceil((GROUP_MIN_H + PAD_Y * 2) / bh)))
+            local nbw, nbh = clamp(s[2] + ox, mbw, GRID - g[1]), clamp(s[4] + oy, mbh, GRID - g[3])
             if nbw ~= g[2] or nbh ~= g[4] then
                 -- growing into a neighbour is refused per axis instead of overlapping it
                 if overlaps(self, g[1], nbw, g[3], g[4]) then nbw = g[2] end
@@ -1956,13 +1974,6 @@ function Group:render(wx, wy)
         if e.visible then e:render(ox, oy) end
     end
     Draw.clip = prevClip
-    if not self.scrollable and self.movable and not Library.LayoutLocked then
-        local rx, by2 = X + W - 2, Y + H - 2
-        for k = 0, 4 do
-            rect(rx - k, by2 - 5 + k, k + 1, 1, edge)
-            rect(rx - k - 1, by2 - 5 + k, 1, 1, edge, 0xB3)
-        end
-    end
     if self.scrollable then
         if self.scroll > 0 then
             gradV(X + 2, Y + 7, self.w - 9, 20, gray(0x17), gray(0x17), 255, 0)
@@ -1983,6 +1994,14 @@ function Group:render(wx, wy)
         local track, tl, ty = self.h - 2, self:thumbLen(), self:thumbTop()
         rect(X + self.w - 7, Y + 2, 6, track, gray(0x28))
         rect(X + self.w - 6, Y + 2 + ty, 5, tl, gray(0x41))
+    end
+    -- drawn last so the scroll fade doesn't cover it
+    if self.movable and not Library.LayoutLocked then
+        local rx, by2 = X + W - 2 - (self.scrollable and 7 or 0), Y + H - 2
+        for k = 0, 4 do
+            rect(rx - k, by2 - 5 + k, k + 1, 1, edge)
+            rect(rx - k - 1, by2 - 5 + k, 1, 1, edge, 0xB3)
+        end
     end
 end
 
