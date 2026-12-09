@@ -25,7 +25,7 @@ when that folder exists).
 Scripts can always pull the latest source and plug in the locally baked fonts:
 
 ```lua
-local src = httpget("https://raw.githubusercontent.com/panikew/gamesense_lib/main/src/skeet_lib.lua")
+local src = httpget("https://raw.githubusercontent.com/panikew/skeet_lib/main/src/skeet_lib.lua")
 local fonts = readfile("skeet_fonts.lua"):gsub("^%s*return%s+", "")
 local at = src:find("__FONTS__", 1, true)
 loadstring(src:sub(1, at - 1) .. fonts .. src:sub(at + 9))()
