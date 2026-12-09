@@ -1340,7 +1340,13 @@ function Hotkey:mouse(ev, px, py)
             self.popLatched = false
             if self:popHit(px, py) then
                 local i = floor((py - qy) / POP_ROW)
-                if i >= 0 and i < 4 then self.mode = i end
+                if i >= 0 and i < 4 and i ~= self.mode then
+                    self.mode = i
+                    if self.onMode then
+                        local ok, err = pcall(self.onMode, i, HOTKEY_MODES[i + 1])
+                        if not ok then warn("[skeet_lib] hotkey mode error: " .. tostring(err)) end
+                    end
+                end
                 self:closePopup()
                 return true
             end
@@ -2137,6 +2143,7 @@ local function makeHotkey(parent, opts)
     e.mode = clamp(tonumber(opts.Mode) or 1, 0, 3)
     e.onPress = opts.OnPress
     e.onChange = opts.OnChange
+    e.onMode = opts.OnModeChange
     e.held = {}
     e.active = e.mode == 0 or e.mode == 3
     e.toggled = false

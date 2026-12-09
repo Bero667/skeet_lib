@@ -65,7 +65,7 @@ Lib:Init()
 | `win:Tab{Name, Icon, IconSize}` | icon = PNG bytes |
 | `tab:Group{Name, Grid = {x, w, y, h}, Movable, AutoHeight}` | grid in 24 blocks |
 | `group:Checkbox / Label / Slider / Combo / Button / Textbox / Listbox` | each returns an element with `:Get()` `:Set()` `:SetVisible()` `:SetEnabled()` |
-| `element:Hotkey{Default, Mode, OnPress, OnChange, Callback}` | on checkboxes and labels; right click picks the mode |
+| `element:Hotkey{Default, Mode, OnPress, OnChange, OnModeChange, Callback}` | on checkboxes and labels; right click picks the mode (0 always on, 1 on hotkey/hold, 2 toggle, 3 off hotkey); `Callback(active)` fires when the mode's state changes |
 | `element:ColorPicker{Default, Alpha, Accent, Callback}` | `Accent = true` recolours the menu |
 | `win:SetTab(i)` `win:SetOpen(b)` `win:IsOpen()` `win:SetKey(k)` | |
 | `win:GetLayout()` `win:SetLayout(t)` `win:ResetLayout()` | save and restore window and groups |
