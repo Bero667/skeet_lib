@@ -74,6 +74,7 @@ Lib:Init()
 | `P.indicator(text, color, alpha)` | skeet's bottom-left feature indicators (big Calibri on a black fade); first call = lowest row, call every frame from an overlay |
 | `Lib:SetAccent(c)` `Lib:SetLayoutLocked(b)` `Lib:Unload()` | |
 | `Lib:SetSmooth(b)` | eased window drag / resize and groupbox moves (on by default) |
+| `Lib.FreeMouse = b` | with a menu open in first person, the camera steps out once so the cursor is free; steps back in on close (on by default) |
 | `Lib.WheelScroll = b` | mouse wheel scrolls the hovered groupbox, read from the camera zoom and undone afterwards (on by default) |
 
 Keys can be names (`"Insert"`, `"F1"`, `"RightShift"`, `"M"`) or virtual-key numbers.

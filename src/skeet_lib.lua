@@ -663,6 +663,35 @@ local function wheelLeave()
     WH.prev, WH.res = nil, 0
 end
 
+-- first person locks the cursor to the screen centre, and Matcha can't touch
+-- MouseBehavior. One wheel step out of first person frees it, so with a menu
+-- open the camera is stepped out, and stepped back in when the last one closes.
+-- Does nothing in games that force first person.
+local FM = { out = 0, busy = false, state = false }
+Library.FreeMouse = true
+
+local function freeMouseSync(want)
+    if FM.busy or FM.state == want or not mousescroll then return end
+    FM.busy, FM.state = true, want
+    task.spawn(function()
+        if want then
+            for _ = 1, 4 do
+                local d = camZoom()
+                if not d or d >= 1 then break end
+                WH.prev, WH.mute = nil, 0.6
+                pcall(mousescroll, -1)
+                FM.out = FM.out + 1
+                task.wait(0.2)
+            end
+        elseif FM.out > 0 then
+            WH.prev, WH.mute = nil, 0.6
+            pcall(mousescroll, FM.out)
+            FM.out = 0
+        end
+        FM.busy = false
+    end)
+end
+
 local function keyDown(vk)
     if not I.active then return false end
     if vk == 1 then return I.m1 end
@@ -2845,6 +2874,11 @@ local function step()
         end
     end
     Draw.alpha = 1
+    local anyOpen = false
+    for _, win in ipairs(Library.Windows) do
+        if win.open and win.fade ~= "out" then anyOpen = true break end
+    end
+    freeMouseSync(Library.FreeMouse and anyOpen)
     local hover = Library.WheelScroll and scrollTarget()
     if hover then
         local n = wheelSteps(dt)
@@ -2885,6 +2919,8 @@ function Library:Unload()
     self.Running = false
     if conn then pcall(function() conn:Disconnect() end) conn = nil end
     wheelLeave()
+    if FM.out > 0 and mousescroll then pcall(mousescroll, FM.out) end
+    FM.out, FM.state = 0, false
     destroyDrawings()
     if _G.SkeetLib == self then _G.SkeetLib = nil end
 end
