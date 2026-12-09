@@ -423,14 +423,20 @@ local function textCentered(x, y, s, style, col, alpha, fx)
     text(x - floor(w / 2), y - floor(Font[style].h / 2), s, style, col, alpha, fx)
 end
 
+-- everything is hidden now and removed a few frames later: removing Drawings that
+-- are still on screen can crash Matcha
 local function destroyDrawings()
     Draw.dead = true
-    for _, o in ipairs(Draw.rects) do pcall(function() o.d:Remove() end) end
-    Draw.rects = {}
+    local list = {}
+    for _, o in ipairs(Draw.rects) do list[#list + 1] = o.d end
     for _, set in pairs(Draw.sets) do
-        for i = 1, #set do pcall(function() set[i].d:Remove() end) end
+        for i = 1, #set do list[#list + 1] = set[i].d end
     end
-    Draw.sets = {}
+    Draw.rects, Draw.sets = {}, {}
+    for _, d in ipairs(list) do pcall(function() d.Visible = false end) end
+    task.delay(0.25, function()
+        for _, d in ipairs(list) do pcall(function() d:Remove() end) end
+    end)
 end
 
 ---------------------------------------------------------------- generated images
