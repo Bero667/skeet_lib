@@ -1,6 +1,6 @@
 --[[
     skeet_lib - a gamesense-style menu for the Matcha Luau VM.
-    by panikew - https://github.com/panikew/skeet_lib
+    by panikew - https://github.com/panikew/gamesense_lib
 
     Written from scratch. Geometry, colours and widget behaviour follow the
     measurements documented in github.com/NotOnii/gamesense-menu (a DX9 study of
