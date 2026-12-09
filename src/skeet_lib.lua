@@ -593,9 +593,10 @@ end
 -- step (x0.79 per step). While a scroll box is hovered the zoom change is read
 -- as wheel steps, and once the wheel stops the same number of steps is sent
 -- back with mousescroll so the camera ends where it was. Can't read anything
--- in first person or with the zoom already at its limit.
+-- in first person or at the game's max zoom (writing CameraMaxZoomDistance in
+-- memory doesn't help: the camera scripts keep their cached copy).
 local WHEEL_STEP = 0.231 -- |ln| of one zoom step
-local WH = { prev = nil, acc = 0, counted = 0, quiet = 0, mute = 0, head = nil, headAt = -1 }
+local WH = { prev = nil, res = 0, pend = 0, lastAt = 0, mute = 0, head = nil, headAt = -1 }
 
 local function camZoom()
     local cam = workspace.CurrentCamera
@@ -613,18 +614,27 @@ local function camZoom()
     return ok and d or nil
 end
 
+-- the distance also wobbles a few % while the character moves, so the change is
+-- summed into a residual that leaks away: a step's quick jump crosses the
+-- threshold, slow wobble never does
+local WHEEL_HIT, WHEEL_LEAK = WHEEL_STEP * 0.6, 0.25
+-- the undo waits for a pause in the wheel: steps that land while the camera
+-- tweens back are ignored, so undoing mid-scroll would eat them
+local WHEEL_UNDO_AFTER, WHEEL_MUTE = 0.8, 0.35
+
 local function wheelRestore()
-    local steps = floor(WH.counted / WHEEL_STEP + 0.5)
-    WH.acc, WH.counted, WH.quiet = 0, 0, 0
+    local steps = WH.pend
+    WH.pend, WH.res = 0, 0
     if steps ~= 0 and mousescroll then
-        pcall(mousescroll, steps)
-        WH.mute = 0.45 -- the camera tweens back; that isn't the user scrolling
+        pcall(mousescroll, -steps)
+        WH.mute = WHEEL_MUTE -- the camera tweens back; that isn't the user scrolling
     end
 end
 
 -- wheel steps since last frame, + = wheel up. Call only while a scroll box is
 -- hovered; call wheelLeave() otherwise.
 local function wheelSteps(dt)
+    if WH.pend ~= 0 and now() - WH.lastAt > WHEEL_UNDO_AFTER then wheelRestore() end
     local d = camZoom()
     if not d or d < 1.5 then WH.prev = nil return 0 end
     local prev = WH.prev
@@ -632,29 +642,25 @@ local function wheelSteps(dt)
     if WH.mute > 0 then WH.mute = WH.mute - dt return 0 end
     if not prev then return 0 end
     local r = math.log(d / prev)
-    if abs(r) > 0.7 then WH.acc, WH.counted = 0, 0 return 0 end -- respawn or teleport
-    if abs(r) < 0.002 then
-        WH.quiet = WH.quiet + dt
-        if WH.quiet > 0.15 and WH.counted ~= 0 then wheelRestore() end
-        return 0
-    end
-    WH.quiet = 0
-    WH.acc = WH.acc + r
+    if abs(r) > 0.7 then WH.res = 0 return 0 end -- respawn or teleport
+    local res = WH.res * math.exp(-dt / WHEEL_LEAK) + r
     local n = 0
-    while WH.acc - WH.counted <= -WHEEL_STEP * 0.5 do -- zoomed in = wheel up
-        WH.counted = WH.counted - WHEEL_STEP
-        n = n + 1
+    if res <= -WHEEL_HIT then -- zoomed in = wheel up
+        n, res = 1, res + WHEEL_STEP
+    elseif res >= WHEEL_HIT then
+        n, res = -1, res - WHEEL_STEP
     end
-    while WH.acc - WH.counted >= WHEEL_STEP * 0.5 do
-        WH.counted = WH.counted + WHEEL_STEP
-        n = n - 1
+    WH.res = res
+    if n ~= 0 then
+        WH.pend = WH.pend + n
+        WH.lastAt = now()
     end
     return n
 end
 
 local function wheelLeave()
-    if WH.counted ~= 0 then wheelRestore() end
-    WH.prev, WH.acc, WH.counted, WH.quiet = nil, 0, 0, 0
+    if WH.pend ~= 0 then wheelRestore() end
+    WH.prev, WH.res = nil, 0
 end
 
 local function keyDown(vk)
@@ -2878,6 +2884,7 @@ function Library:Unload()
     self.Unloaded = true
     self.Running = false
     if conn then pcall(function() conn:Disconnect() end) conn = nil end
+    wheelLeave()
     destroyDrawings()
     if _G.SkeetLib == self then _G.SkeetLib = nil end
 end
