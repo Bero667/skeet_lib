@@ -436,7 +436,9 @@ local function destroyDrawings()
     end
     Draw.rects, Draw.sets = {}, {}
     for _, d in ipairs(list) do pcall(function() d.Visible = false end) end
-    task.delay(0.25, function()
+    -- task.delay never fires in Matcha, so spawn + wait
+    task.spawn(function()
+        task.wait(0.25)
         for _, d in ipairs(list) do pcall(function() d:Remove() end) end
     end)
 end
