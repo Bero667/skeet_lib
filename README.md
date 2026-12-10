@@ -14,7 +14,7 @@ The source keeps a `__FONTS__` placeholder; the baked glyphs live in
 `fonts/skeet_fonts.lua`. Pull both and splice them, nothing to build:
 
 ```lua
-local base = "https://raw.githubusercontent.com/panikew/skeet_lib/main/"
+local base = "https://raw.githubusercontent.com/Bero667/skeet_lib/main/"
 local src = httpget(base .. "src/skeet_lib.lua")
 local fonts = httpget(base .. "fonts/skeet_fonts.lua"):gsub("^%s*return%s+", "")
 local at = src:find("__FONTS__", 1, true)
